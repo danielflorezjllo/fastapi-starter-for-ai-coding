@@ -4,7 +4,7 @@
 
 **Paddy** is an AI agent that enables Obsidian users to interact with their vaults using natural language through a self-hosted, Dockerized FastAPI backend. Paddy uses Pydantic AI for tool orchestration and integrates with Obsidian via the Copilot plugin, exposing an OpenAI-compatible API endpoint.
 
-**MVP Goal:** Enable users to query, read, and manage their Obsidian vaults through conversational natural language, powered by their choice of LLM provider.
+**MVP Goal:** Enable users to query, read, and manage their Obsidian vaults through conversational natural language, powered by GitHub Models API via their GitHub Copilot license.
 
 ---
 
@@ -15,7 +15,7 @@ Build a production-ready AI agent that makes Obsidian vault management intuitive
 ### Core Principles
 
 1. **Self-hosted & Simple** - Easy to set up and run locally
-2. **Provider-agnostic** - Works with any LLM provider (Anthropic, OpenAI, Google, local models)
+2. **GitHub Copilot-powered** - Uses GitHub Models API via Copilot license for LLM access (no separate API keys or costs)
 3. **Transparent** - Clear reasoning, visible tool calls, actionable errors
 4. **Workflow-oriented** - Tools match how users think, not just CRUD operations
 5. **Type-safe** - Leverages Pydantic AI for reliable, maintainable agent development
@@ -51,7 +51,7 @@ Build a production-ready AI agent that makes Obsidian vault management intuitive
 - ✅ FastAPI backend with OpenAI-compatible `/v1/chat/completions` endpoint
 - ✅ Pydantic AI agent with 3 consolidated tools
 - ✅ Vertical Slice Architecture (VSA) with feature-based organization
-- ✅ Provider-agnostic LLM support (Anthropic, OpenAI, Google, local models)
+- ✅ GitHub Models API via GitHubProvider (GPT-4o default, no separate LLM API keys)
 - ✅ Docker volume mounting for vault access (read-write bidirectional sync)
 - ✅ Simple API key authentication
 - ✅ UV for dependency management
@@ -100,7 +100,7 @@ Build a production-ready AI agent that makes Obsidian vault management intuitive
 
 ### Technical User Stories
 
-6. **As a user, I want to choose my LLM provider**, so that I have control over costs, privacy, and capabilities.
+6. **As a user, I want to leverage my GitHub Copilot license for LLM access**, so that I don't need separate API keys or incur additional costs.
 
 7. **As a user, I want clear error messages**, so that I understand what went wrong and how to fix it.
 
@@ -152,7 +152,11 @@ project-root/
 **2. Tool Registration Flow**
 ```python
 # core/agent.py - Define agent
-vault_agent = Agent('anthropic:claude-sonnet-4-0', deps_type=VaultDependencies)
+vault_agent = Agent(
+    'gpt-4o',  # GitHub Models catalog model name
+    provider=GitHubProvider(),  # reads GITHUB_API_KEY env var automatically
+    deps_type=VaultDependencies,
+)
 
 # features/vault_query/tools.py - Register tools
 from core.agent import vault_agent
@@ -236,12 +240,15 @@ The agent exposes **3 consolidated tools** following Anthropic's best practices.
 - **python-frontmatter** (1.1.0+) - YAML frontmatter parsing
 - **python-dotenv** (1.0.0+) - Environment variable management
 
-### LLM Providers (Provider-Agnostic)
-Supports any provider via Pydantic AI:
-- Anthropic Claude (sonnet, opus)
-- OpenAI (gpt-4, gpt-4-turbo, gpt-3.5-turbo)
-- Google Gemini (gemini-pro, gemini-flash)
-- Local models via Ollama (llama3, mistral, etc.)
+### LLM Provider: GitHub Models API
+Uses GitHub Models API via the user's GitHub Copilot license:
+- **Provider:** Pydantic AI built-in `GitHubProvider` (base URL: `https://models.github.ai/inference`)
+- **Authentication:** GitHub personal access token (PAT) with `models:read` scope → `GITHUB_API_KEY` env var
+- **Protocol:** OpenAI-compatible — Pydantic AI's `GitHubProvider` wraps the OpenAI SDK pointed at GitHub's endpoint
+- **Default model:** `gpt-4o` — best general-purpose model available on GitHub Models
+- **Available models:** GPT-4o, GPT-4o-mini, GPT-5, o3-mini, Mistral, Meta Llama, and others on GitHub Models catalog
+- **Cost:** Included in GitHub Copilot subscription (no separate API billing)
+- **Note:** Anthropic/Claude models are NOT available on GitHub Models
 
 ### Frontend Integration
 - **Obsidian Copilot** - Chat interface in Obsidian
@@ -294,10 +301,9 @@ docker run -v ${OBSIDIAN_VAULT_PATH}:/vault:rw \
 
 **Environment Variables (`.env`):**
 ```bash
-# LLM Provider Configuration
-LLM_PROVIDER=anthropic              # anthropic | openai | google | ollama
-LLM_MODEL=claude-sonnet-4-0         # Model identifier
-LLM_API_KEY=sk-...                  # Provider API key
+# GitHub Models API Configuration
+GITHUB_API_KEY=ghp_...              # GitHub PAT with 'models:read' scope (Pydantic AI convention)
+GITHUB_MODELS_MODEL=gpt-4o          # Model identifier (gpt-4o, gpt-4o-mini, etc.)
 
 # Vault Configuration
 OBSIDIAN_VAULT_PATH=/Users/name/Documents/MyVault  # Absolute path to vault on host
@@ -323,9 +329,8 @@ services:
     volumes:
       - ${OBSIDIAN_VAULT_PATH}:/vault:rw
     environment:
-      - LLM_PROVIDER=${LLM_PROVIDER}
-      - LLM_MODEL=${LLM_MODEL}
-      - LLM_API_KEY=${LLM_API_KEY}
+      - GITHUB_API_KEY=${GITHUB_API_KEY}
+      - GITHUB_MODELS_MODEL=${GITHUB_MODELS_MODEL}
       - OBSIDIAN_VAULT_PATH=/vault  # Container path
       - API_KEY=${API_KEY}
       - API_HOST=0.0.0.0
@@ -341,10 +346,9 @@ from pydantic_settings import BaseSettings
 from pathlib import Path
 
 class Settings(BaseSettings):
-    llm_provider: str
-    llm_model: str
-    llm_api_key: str
-    obsidian_vault_path: Path  # Will be /vault inside container
+    github_api_key: str                          # GitHub PAT with 'models:read' scope (auto-read by GitHubProvider)
+    github_models_model: str = "gpt-4o"             # Model from GitHub Models catalog
+    obsidian_vault_path: Path                   # Will be /vault inside container
     api_key: str
     api_host: str = "0.0.0.0"
     api_port: int = 8000
@@ -440,7 +444,7 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 - ✅ Notes can be created, read, updated via Paddy
 - ✅ Bulk operations work on multiple notes
 - ✅ Error messages are clear and actionable
-- ✅ Provider can be switched via environment variable
+- ✅ GitHub Models API connects successfully with Copilot license
 - ✅ Changes made by Paddy appear immediately in Obsidian
 
 **Quality Indicators:**
@@ -469,7 +473,7 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 - ✅ Core agent setup (Pydantic AI)
 - ✅ `obsidian_query_vault` tool (semantic search)
 - ✅ Obsidian Copilot integration working
-- ✅ Provider-agnostic configuration
+- ✅ GitHub Models API configuration (single GitHub token)
 
 **Validation:** User can search vault via natural language in Obsidian using Dockerized Paddy
 
@@ -529,6 +533,7 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 - Web UI for configuration
 - Multi-vault support
 - Kubernetes deployment manifests
+- Provider-agnostic LLM support (Anthropic, OpenAI, Google, Ollama direct — beyond GitHub Models)
 
 **Integration Opportunities:**
 - Obsidian Local REST API plugin (for advanced features)
@@ -547,7 +552,7 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 ## Risks & Mitigations
 
 ### Risk: LLM Costs
-**Mitigation:** Provider-agnostic design allows users to choose cost-effective options (local models, smaller models)
+**Mitigation:** GitHub Copilot license includes GitHub Models API access — no additional per-token billing. Users can also select smaller/faster models (e.g., gpt-4o-mini) from the GitHub Models catalog to stay within usage limits. Default model is Claude Sonnet 4.6
 
 ### Risk: Vault Corruption
 **Mitigation:**
@@ -581,6 +586,7 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 ### Key Dependencies
 - FastAPI: https://fastapi.tiangolo.com/
 - Pydantic AI: https://ai.pydantic.dev/
+- GitHub Models API: https://docs.github.com/en/github-models
 - Obsidian Copilot: https://www.obsidiancopilot.com/
 - UV: https://docs.astral.sh/uv/
 
