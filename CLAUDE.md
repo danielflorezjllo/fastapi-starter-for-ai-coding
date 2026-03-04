@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-FastAPI + PostgreSQL application using **vertical slice architecture**, optimized for AI-assisted development. Python 3.12+, strict type checking with MyPy and Pyright.
+**Paddy** — OpenAI-compatible AI agent for Obsidian CoPilot using FastAPI + Pydantic AI, UV, Ruff + MyPy (strict type safety), Structlog (AI-optimized logging), and vertical slice architecture. Python 3.11+.
 
 ## Core Principles
 
@@ -18,86 +18,59 @@ FastAPI + PostgreSQL application using **vertical slice architecture**, optimize
 
 **Vertical Slice Architecture**
 
-- Each feature owns its database models, schemas, routes, and business logic
-- Features live in separate directories under `app/` (e.g., `app/products/`, `app/orders/`)
-- Shared utilities go in `app/shared/` only when used by 3+ features
-- Core infrastructure (`app/core/`) is shared across all features
+- Each feature owns its tools, schemas, routes, and business logic
+- Features live in `features/` (e.g., `features/vault_query/`, `features/chat/`)
+- Shared utilities go in `shared/` only when used by 3+ features
+- Core infrastructure (`core/`) is shared across all features
 
 **Type Safety (CRITICAL)**
 
-- Strict type checking enforced (MyPy + Pyright in strict mode)
+- Strict type checking enforced (MyPy in strict mode)
 - All functions, methods, and variables MUST have type annotations
 - Zero type suppressions allowed
-- All functions must have complete type hints
-- Strict mypy & pyright configuration is enforced
 - No `Any` types without explicit justification
-- Test files have relaxed typing rules (see pyproject.toml)
 
 **AI-Optimized Patterns**
 
-- Structured logging: Use `domain.component.action_state` pattern (hybrid dotted namespace)
-  - Format: `{domain}.{component}.{action}_{state}`
-  - Examples: `user.registration_started`, `product.create_completed`, `agent.tool.execution_failed`
-  - See `docs/logging-standard.md` for complete event taxonomy
-- Request correlation: All logs include `request_id` automatically via context vars
-- Consistent verbose naming: Predictable patterns for AI code generation
+- Structured logging: descriptive `snake_case` event names answering "what happened?"
+  - Good: `tool_execution_started`, `vault_file_read_completed`, `api_request_failed`
+  - Bad: `connected`, `done`, `processing`, `success`
+- Include `fix_suggestion` in error logs for AI self-correction
+- Request correlation: all logs include `correlation_id` via context vars
 
 ## Essential Commands
 
 ### Development
 
 ```bash
-# Start development server (port 8123)
-uv run uvicorn app.main:app --reload --port 8123
+# Start development server (port 8030)
+uv run uvicorn main:app --host 0.0.0.0 --port 8030 --reload
 ```
 
 ### Testing
 
 ```bash
-# Run all tests (34 tests, <1s execution)
-uv run pytest -v
+# Run all tests
+uv run pytest tests/ -v
+
+# Run unit tests only
+uv run pytest tests/ -m unit
 
 # Run integration tests only
-uv run pytest -v -m integration
-
-# Run specific test
-uv run pytest -v app/core/tests/test_database.py::test_function_name
+uv run pytest tests/ -m integration
 ```
 
-### Type Checking must be green
+### Type Checking & Linting (must be green)
 
 ```bash
 # MyPy (strict mode)
-uv run mypy app/
+uv run mypy .
 
-# Pyright (strict mode)
-uv run pyright app/
-```
-
-### Linting & Formatting must be green
-
-```bash
 # Check linting
 uv run ruff check .
 
-# Auto-format code
-uv run ruff format .
-```
-
-### Database Migrations
-
-```bash
-# Create new migration
-uv run alembic revision --autogenerate -m "description"
-
-# Apply migrations
-uv run alembic upgrade head
-
-# Rollback one migration
-uv run alembic downgrade -1
-
-# Start PostgreSQL (Docker)
-docker-compose up -d
+# Auto-fix & format
+uv run ruff check --fix . && uv run ruff format .
 ```
 
 ### Docker
@@ -107,7 +80,7 @@ docker-compose up -d
 docker-compose up -d --build
 
 # View app logs
-docker-compose logs -f app
+docker-compose logs -f paddy
 
 # Stop all services
 docker-compose down
@@ -118,28 +91,53 @@ docker-compose down
 ### Directory Structure
 
 ```
-app/
-├── core/           # Infrastructure (config, database, logging, middleware, health, exceptions)
-├── shared/         # Cross-feature utilities (pagination, timestamps, error schemas)
-├── main.py         # FastAPI application entry point
-└── features/       # Feature directories (e.g., products/, orders/)
+project-root/
+├── main.py                 # FastAPI application entry point
+├── core/                   # Infrastructure (agent, config, dependencies, lifespan)
+│   ├── agent.py            # Single Pydantic AI agent instance
+│   ├── config.py           # Settings (pydantic-settings)
+│   ├── dependencies.py     # Agent dependencies
+│   └── lifespan.py         # FastAPI startup/shutdown
+├── shared/                 # Shared utilities
+│   ├── vault/
+│   │   ├── manager.py      # VaultManager class
+│   │   └── models.py       # Vault domain models
+│   └── openai_adapter.py   # OpenAI format conversion
+└── features/               # Vertical slices (tools + routes)
+    ├── chat/               # routes.py, models.py
+    ├── vault_query/        # tools.py, models.py
+    ├── vault_context/      # tools.py, models.py
+    └── vault_management/   # tools.py, models.py
 ```
 
-### Database
+### Agent
 
-**SQLAlchemy Setup**
+**Pydantic AI Setup**
 
-- Async engine with connection pooling (pool_size=5, max_overflow=10)
-- Base class: `app.core.database.Base` (extends `DeclarativeBase`)
-- Session dependency: `get_db()` from `app.core.database`
-- All models should inherit `TimestampMixin` from `app.shared.models` for automatic `created_at`/`updated_at`
+- Single agent instance in `core/agent.py`
+- Tools register via `@agent.tool` decorators, imported as side effects in `main.py`
+- Example: `vault_agent = Agent('anthropic:claude-sonnet-4-0', deps_type=VaultDependencies)`
 
-**Migration Workflow**
+**Tool Registration Flow**
 
-1. Define/modify models inheriting from `Base` and `TimestampMixin`
-2. Run `uv run alembic revision --autogenerate -m "description"`
-3. Review generated migration in `alembic/versions/`
-4. Apply: `uv run alembic upgrade head`
+```python
+# core/agent.py — define agent
+vault_agent = Agent('anthropic:claude-sonnet-4-0', deps_type=VaultDependencies)
+
+# features/vault_query/tools.py — register tools
+from core.agent import vault_agent
+
+@vault_agent.tool
+async def obsidian_query_vault(...): ...
+
+# main.py — import to register (side effect)
+import features.vault_query.tools  # noqa: F401
+```
+
+**OpenAI Compatibility Layer**
+
+- `POST /v1/chat/completions` accepts OpenAI format; adapter converts to/from Pydantic AI
+- Enables Obsidian Copilot plugin integration
 
 ### Logging
 
@@ -147,26 +145,47 @@ app/
 
 **Structured Logging (structlog)**
 
-- JSON output for AI-parseable logs
-- Request ID correlation using `contextvars`
-- Logger: `from app.core.logging import get_logger; logger = get_logger(__name__)`
-- Event naming: Hybrid dotted namespace pattern `domain.component.action_state`
-  - Examples: `user.registration_completed`, `database.connection_initialized`, `request.http_received`
-  - Detailed taxonomy: See `docs/logging-standard.md`
-- Exception logging: Always include `exc_info=True` for stack traces
+- Logger: `from shared.logging import get_logger; logger = get_logger(__name__)`
+- Always use structured kwargs — never string formatting:
 
-**Event Pattern Guidelines:**
+```python
+logger.info("tool_execution_started", tool=name, params=params)  # ✅
+logger.info(f"Tool {name} started")                               # ❌
+```
 
-- **Format:** `{domain}.{component}.{action}_{state}`
-- **Domains:** application, request, database, health, agent, external, feature-name
-- **States:** `_started`, `_completed`, `_failed`, `_validated`, `_rejected`, `_retrying`
-- **Why:** OpenTelemetry compliant, AI/LLM parseable, grep-friendly, scalable for agents
+**MUST:**
 
-**Middleware**
+- Use `logger.exception()` in except blocks (captures full stack trace automatically)
+- Include context: `correlation_id`, `duration_ms`, `fix_suggestion` for errors
+- Mask sensitive data: `api_key[:8] + "..."`
+- Use appropriate levels: `debug` (diagnostics), `info` (operations), `warning` (recoverable), `error` (non-fatal), `exception` (in except blocks)
 
-- `RequestLoggingMiddleware`: Logs all requests with correlation IDs
-- `CORSMiddleware`: Configured for local development (see `app.core.config`)
-- Adds `X-Request-ID` header to all responses
+**SHOULD:**
+
+- Log entry/exit for complex operations with relevant metadata
+- Log state transitions (`old_state`, `new_state`)
+- Log external API calls: provider, endpoint, status, `duration_ms`, tokens
+- Use `bind_context()` for request-scoped data (middleware handles automatically)
+
+**DO NOT:**
+
+- Log sensitive data (passwords, API keys, tokens)
+- Use string formatting in log calls
+- Spam logs in loops — log batch summaries instead
+- Silently catch exceptions — always log or re-raise
+
+**Common Patterns:**
+
+```python
+logger.info("tool_execution_started", tool=name, params=params)
+try:
+    result = await tool.execute(params)
+    logger.info("tool_execution_completed", tool=name, duration_ms=duration)
+except ToolError:
+    logger.exception("tool_execution_failed", tool=name, retry_count=count,
+                     fix_suggestion="Check tool parameters or retry with different values")
+    raise
+```
 
 ### Documentation Style
 
@@ -198,79 +217,54 @@ Agent tool docstrings guide **when to use the tool and how** for LLM reasoning.
 
 **Key Principles:**
 
-1. **Guide Tool Selection** - Agent must choose this tool over alternatives
-2. **Prevent Token Waste** - Steer toward efficient parameter choices
-3. **Enable Composition** - Show how tool fits into multi-step workflows
-4. **Set Expectations** - Explain performance characteristics and limitations
-5. **Provide Examples** - Concrete usage with realistic data
-
-### Shared Utilities
-
-**Pagination** (`app.shared.schemas`)
-
-- `PaginationParams`: Query params with `.offset` property
-- `PaginatedResponse[T]`: Generic response with `.total_pages` property
-
-**Timestamps** (`app.shared.models`)
-
-- `TimestampMixin`: Adds `created_at` and `updated_at` columns
-- `utcnow()`: Timezone-aware UTC datetime helper
-
-**Error Handling** (`app.shared.schemas`, `app.core.exceptions`)
-
-- `ErrorResponse`: Standard error response format
-- Global exception handlers configured in `app.main`
+1. **Guide Tool Selection** — Agent must choose this tool over alternatives
+2. **Prevent Token Waste** — Steer toward efficient parameter choices
+3. **Enable Composition** — Show how tool fits into multi-step workflows
+4. **Set Expectations** — Explain performance characteristics and limitations
+5. **Provide Examples** — Concrete usage with realistic data
 
 ### Configuration
 
-- Environment variables via Pydantic Settings (`app.core.config`)
-- Required: `DATABASE_URL` (postgresql+asyncpg://...)
+- Environment variables via Pydantic Settings (`core/config.py`)
+- Required: `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `OBSIDIAN_VAULT_PATH`, `API_KEY`
+- Optional: `API_HOST` (default `0.0.0.0`), `API_PORT` (default `8000`), `ALLOWED_ORIGINS`
 - Copy `.env.example` to `.env` for local development
-- Settings singleton: `get_settings()` from `app.core.config`
+- Settings singleton: `get_settings()` from `core.config`
 
 ## Development Guidelines
 
 **When Creating New Features**
 
-1. Create feature directory under `app/` (e.g., `app/products/`)
-2. Structure: `models.py`, `schemas.py`, `routes.py`, `service.py`, `tests/`
-3. Models inherit from `Base` and `TimestampMixin`
-4. Use `get_db()` dependency for database sessions
-5. Follow structured logging pattern: `feature.action_state` (e.g., `product.create_started`, `product.create_completed`)
-6. Add router to `app/main.py`: `app.include_router(feature_router)`
+1. Create feature directory under `features/` (e.g., `features/vault_query/`)
+2. Structure: `tools.py`, `models.py` (and `routes.py` if API endpoints needed)
+3. Register tools: import feature module in `main.py` as side effect
+4. Follow logging pattern: `feature_action_started`, `feature_action_completed`, `feature_action_failed`
+5. Mirror source in tests: `features/vault_query/tools.py` → `tests/features/vault_query/test_tools.py`
 
 **Type Checking**
 
-- Run both MyPy and Pyright before committing
-- No type suppressions (`# type: ignore`, `# pyright: ignore`) unless absolutely necessary
+- Run MyPy before committing
+- No type suppressions (`# type: ignore`) unless absolutely necessary
 - Document suppressions with inline comments explaining why
 
 **Testing**
 
-- Write tests alongside feature code in `tests/` subdirectory
-- Use `@pytest.mark.integration` for tests requiring real database
-- Fast unit tests preferred (<1s total execution time)
-- Test fixtures in `app/tests/conftest.py`
-
-**Logging Best Practices**
-
-- Start action: `logger.info("feature.action_started", **context)`
-- Success: `logger.info("feature.action_completed", **context)`
-- Failure: `logger.error("feature.action_failed", exc_info=True, error=str(e), error_type=type(e).__name__, **context)`
-- Include context: IDs, durations, error details
-- Avoid generic events like "processing" or "handling"
-- Use standard states: `_started`, `_completed`, `_failed`, `_validated`, `_rejected`
-
-**Database Patterns**
-
-- Always use async/await with SQLAlchemy
-- Use `select()` instead of `.query()` (SQLAlchemy 2.0 style)
-- Leverage `expire_on_commit=False` in session config
-- Test database operations with `@pytest.mark.integration`
+- Tests mirror the source directory structure — every source file MUST have a corresponding test file
+- Use `@pytest.mark.unit` for isolated component tests (no external dependencies)
+- Use `@pytest.mark.integration` for tests using real vault/file system operations
+- Place full-stack integration tests in `tests/integration/`
 
 **API Patterns**
 
-- Health checks: `/health`, `/health/db`, `/health/ready`
-- Pagination: Use `PaginationParams` and `PaginatedResponse[T]`
-- Error responses: Use `ErrorResponse` schema
-- Route prefixes: Use router `prefix` parameter for feature namespacing
+- OpenAI compatibility: `POST /v1/chat/completions`
+- Authentication: `Authorization: Bearer <API_KEY>` header validation on all requests
+- CORS: configured for Obsidian (`app://obsidian.md`, `capacitor://localhost`)
+- Error responses: clear, actionable messages with enough context to self-correct
+
+**Logging Best Practices**
+
+- Start action: `logger.info("feature_action_started", **context)`
+- Success: `logger.info("feature_action_completed", duration_ms=elapsed, **context)`
+- Failure: `logger.exception("feature_action_failed", error=str(e), fix_suggestion="...", **context)`
+- Include context: IDs, durations, error details
+- Avoid generic events like `processing` or `handling`
