@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # Database
     database_url: str
 
+    # GitHub Models API
+    github_api_key: str = ""
+    github_models_model: str = "gpt-5-mini"
+
     # CORS settings
     allowed_origins: list[str] = ["http://localhost:3000", "http://localhost:8123"]
 
